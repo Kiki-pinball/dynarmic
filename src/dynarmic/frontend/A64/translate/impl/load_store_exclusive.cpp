@@ -186,6 +186,12 @@ bool TranslatorVisitor::STLLR(Imm<2> sz, Reg Rn, Reg Rt) {
 }
 
 bool TranslatorVisitor::STLR(Imm<2> sz, Reg Rn, Reg Rt) {
+    if (options.enable_ordered_callbacks) {
+        const auto address = Rn == Reg::SP ? IR::U64{SP(64)} : IR::U64{X(64, Rn)};
+        const auto operands = ir.Pack2x64To1x128(ir.Imm64(0), X(64, Rt));
+        ir.AtomicMemory(address, operands, 11 | (sz.ZeroExtend<u32>() << 4) | 128);
+        return true;
+    }
     const size_t size = sz.ZeroExtend<size_t>();
     const bool L = 0;
     const bool o0 = 1;
@@ -200,10 +206,52 @@ bool TranslatorVisitor::LDLAR(Imm<2> sz, Reg Rn, Reg Rt) {
 }
 
 bool TranslatorVisitor::LDAR(Imm<2> sz, Reg Rn, Reg Rt) {
+    if (options.enable_ordered_callbacks) {
+        const auto address = Rn == Reg::SP ? IR::U64{SP(64)} : IR::U64{X(64, Rn)};
+        const auto operands = ir.Pack2x64To1x128(ir.Imm64(0), ir.Imm64(0));
+        const auto value = ir.AtomicMemory(address, operands, 10 | (sz.ZeroExtend<u32>() << 4) | 64);
+        if (sz == 3)
+            X(64, Rt, value);
+        else
+            X(32, Rt, ir.LeastSignificantWord(value));
+        return true;
+    }
     const size_t size = sz.ZeroExtend<size_t>();
     const bool L = 1;
     const bool o0 = 1;
     return OrderedSharedDecodeAndOperation(*this, size, L, o0, Rn, Rt);
+}
+
+bool TranslatorVisitor::CAS_scalar(Imm<2> size, bool acquire, Reg Rs, bool release, Reg Rn, Reg Rt) {
+    if (!options.enable_lse_callbacks)
+        return InterpretThisInstruction();
+    const auto address = Rn == Reg::SP ? IR::U64{SP(64)} : IR::U64{X(64, Rn)};
+    const auto operands = ir.Pack2x64To1x128(X(64, Rs), X(64, Rt));
+    const u32 descriptor = 9 | (size.ZeroExtend<u32>() << 4) | (u32(acquire) << 6) | (u32(release) << 7);
+    const auto old = ir.AtomicMemory(address, operands, descriptor);
+    if (size == 3)
+        X(64, Rs, old);
+    else
+        X(32, Rs, ir.LeastSignificantWord(old));
+    return true;
+}
+
+bool TranslatorVisitor::LSE_scalar(Imm<2> size, bool acquire, bool release, Reg Rs, Imm<4> op, Reg Rn, Reg Rt) {
+    if (!options.enable_lse_callbacks)
+        return InterpretThisInstruction();
+    if (op.ZeroExtend<u32>() > 8)
+        return UnallocatedEncoding();
+    const auto address = Rn == Reg::SP ? IR::U64{SP(64)} : IR::U64{X(64, Rn)};
+    const auto operands = ir.Pack2x64To1x128(ir.Imm64(0), X(64, Rs));
+    // The store-only aliases suppress acquire when Rt is ZR.
+    const u32 descriptor = op.ZeroExtend<u32>() | (size.ZeroExtend<u32>() << 4) |
+                           (u32(acquire && Rt != Reg::ZR) << 6) | (u32(release) << 7);
+    const auto old = ir.AtomicMemory(address, operands, descriptor);
+    if (size == 3)
+        X(64, Rt, old);
+    else
+        X(32, Rt, ir.LeastSignificantWord(old));
+    return true;
 }
 
 }  // namespace Dynarmic::A64

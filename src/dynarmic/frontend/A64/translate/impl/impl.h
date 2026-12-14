@@ -246,6 +246,8 @@ struct TranslatorVisitor final {
     bool STLR(Imm<2> size, Reg Rn, Reg Rt);
     bool LDLAR(Imm<2> size, Reg Rn, Reg Rt);
     bool LDAR(Imm<2> size, Reg Rn, Reg Rt);
+    bool CAS_scalar(Imm<2> size, bool acquire, Reg Rs, bool release, Reg Rn, Reg Rt);
+    bool LSE_scalar(Imm<2> size, bool acquire, bool release, Reg Rs, Imm<4> op, Reg Rn, Reg Rt);
     bool CASP(bool sz, bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
     bool CASB(bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
     bool CASH(bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);

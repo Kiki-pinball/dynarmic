@@ -35,6 +35,11 @@ struct TranslationOptions {
     /// If this is false, we treat the instruction as a NOP.
     /// If this is true, we emit an ExceptionRaised instruction.
     bool hook_hint_instructions = true;
+
+    /// Requires an all-or-nothing memory callback; see UserConfig.
+    bool coalesce_pair_stores = false;
+    bool enable_lse_callbacks = false;
+    bool enable_ordered_callbacks = false;
 };
 
 /**

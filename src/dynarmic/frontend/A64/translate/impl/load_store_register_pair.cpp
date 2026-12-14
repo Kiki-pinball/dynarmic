@@ -46,8 +46,14 @@ bool TranslatorVisitor::STP_LDP_gen(Imm<2> opc, bool not_postindex, bool wback, 
     case IR::MemOp::STORE: {
         const IR::U32U64 data1 = X(datasize, Rt);
         const IR::U32U64 data2 = X(datasize, Rt2);
-        Mem(address, dbytes, IR::AccType::NORMAL, data1);
-        Mem(ir.Add(address, ir.Imm64(dbytes)), dbytes, IR::AccType::NORMAL, data2);
+        if (options.coalesce_pair_stores) {
+            const auto pair = ir.VectorSetElement(datasize, ir.ZeroExtendToQuad(data1), 1, data2);
+            Mem(address, 2 * dbytes, IR::AccType::NORMAL,
+                datasize == 64 ? IR::UAnyU128{pair} : IR::UAnyU128{ir.VectorGetElement(64, pair, 0)});
+        } else {
+            Mem(address, dbytes, IR::AccType::NORMAL, data1);
+            Mem(ir.Add(address, ir.Imm64(dbytes)), dbytes, IR::AccType::NORMAL, data2);
+        }
         break;
     }
     case IR::MemOp::LOAD: {
@@ -117,8 +123,16 @@ bool TranslatorVisitor::STP_LDP_fpsimd(Imm<2> opc, bool not_postindex, bool wbac
             data1 = ir.VectorGetElement(datasize, data1, 0);
             data2 = ir.VectorGetElement(datasize, data2, 0);
         }
-        Mem(address, dbytes, IR::AccType::VEC, data1);
-        Mem(ir.Add(address, ir.Imm64(dbytes)), dbytes, IR::AccType::VEC, data2);
+        if (options.coalesce_pair_stores && datasize == 128) {
+            ir.WriteMemoryPair128(address, data1, data2);
+        } else if (options.coalesce_pair_stores) {
+            const auto pair = ir.VectorSetElement(datasize, ir.ZeroExtendToQuad(data1), 1, data2);
+            Mem(address, 2 * dbytes, IR::AccType::VEC,
+                datasize == 64 ? IR::UAnyU128{pair} : IR::UAnyU128{ir.VectorGetElement(64, pair, 0)});
+        } else {
+            Mem(address, dbytes, IR::AccType::VEC, data1);
+            Mem(ir.Add(address, ir.Imm64(dbytes)), dbytes, IR::AccType::VEC, data2);
+        }
         break;
     }
     case IR::MemOp::LOAD: {

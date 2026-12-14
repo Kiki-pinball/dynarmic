@@ -15,7 +15,7 @@
 
 namespace Dynarmic::Optimization {
 
-void A64GetSetElimination(IR::Block& block) {
+void A64GetSetElimination(IR::Block& block, bool preserve_memory_abort_state) {
     using Iterator = IR::Block::iterator;
 
     enum class TrackingType {
@@ -72,6 +72,20 @@ void A64GetSetElimination(IR::Block& block) {
     };
 
     for (auto inst = block.begin(); inst != block.end(); ++inst) {
+        // A memory callback may leave the block before later register writes.
+        // Never erase a pre-access setter in favor of a post-access setter.
+        // Also discard forwarded values at callbacks that can inspect/change
+        // architectural state. No operation is moved across these boundaries.
+        if (preserve_memory_abort_state &&
+            (inst->IsMemoryReadOrWrite() || inst->CausesCPUException() ||
+             inst->GetOpcode() == IR::Opcode::CallHostFunction ||
+             inst->GetOpcode() == IR::Opcode::A64DataCacheOperationRaised ||
+             inst->GetOpcode() == IR::Opcode::A64InstructionCacheOperationRaised)) {
+            reg_info = {};
+            vec_info = {};
+            sp_info = {};
+            nzcv_info = {};
+        }
         switch (inst->GetOpcode()) {
         case IR::Opcode::A64GetW: {
             const size_t index = A64::RegNumber(inst->GetArg(0).GetA64RegRef());

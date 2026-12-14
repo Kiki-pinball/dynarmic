@@ -162,6 +162,14 @@ void IREmitter::WriteMemory128(const IR::U64& vaddr, const IR::U128& value, IR::
     Inst(Opcode::A64WriteMemory128, ImmCurrentLocationDescriptor(), vaddr, value, IR::Value{acc_type});
 }
 
+void IREmitter::WriteMemoryPair128(const IR::U64& vaddr, const IR::U128& low, const IR::U128& high) {
+    Inst(Opcode::A64WriteMemoryPair128, ImmCurrentLocationDescriptor(), vaddr, low, high);
+}
+
+IR::U64 IREmitter::AtomicMemory(const IR::U64& vaddr, const IR::U128& operands, u32 descriptor) {
+    return Inst<IR::U64>(Opcode::A64AtomicMemory, ImmCurrentLocationDescriptor(), vaddr, operands, Imm32(descriptor));
+}
+
 IR::U32 IREmitter::ExclusiveWriteMemory8(const IR::U64& vaddr, const IR::U8& value, IR::AccType acc_type) {
     return Inst<IR::U32>(Opcode::A64ExclusiveWriteMemory8, ImmCurrentLocationDescriptor(), vaddr, value, IR::Value{acc_type});
 }

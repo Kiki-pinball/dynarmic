@@ -101,6 +101,17 @@ void EmitIR<IR::Opcode::A64WriteMemory128>(oaknut::CodeGenerator& code, EmitCont
 }
 
 template<>
+void EmitIR<IR::Opcode::A64WriteMemoryPair128>(oaknut::CodeGenerator&, EmitContext&, IR::Inst*) {
+    // The ARM64 host does not enable the x64 coalescing translation option.
+    ASSERT_FALSE("Coalesced vector-pair stores are only emitted for the x64 host");
+}
+
+template<>
+void EmitIR<IR::Opcode::A64AtomicMemory>(oaknut::CodeGenerator&, EmitContext&, IR::Inst*) {
+    ASSERT_FALSE("LSE callback IR is only emitted for the x64 host");
+}
+
+template<>
 void EmitIR<IR::Opcode::A64ExclusiveWriteMemory8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     EmitExclusiveWriteMemory<8>(code, ctx, inst);
 }

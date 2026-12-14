@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <cstdlib>
 
 #include "dynarmic/interface/optimization_flags.h"
 
@@ -102,6 +103,26 @@ struct UserCallbacks {
     virtual void MemoryWrite64(VAddr vaddr, std::uint64_t value) = 0;
     virtual void MemoryWrite128(VAddr vaddr, Vector value) = 0;
 
+    /// Used only by x64 coalesce_pair_stores for a Q-register pair. Override
+    /// with an all-or-nothing callback when precise abort/replay is required.
+    /// The two vectors are contiguous and valid only during this call.
+    virtual void MemoryWritePair128(VAddr vaddr, const Vector* values) {
+        MemoryWrite128(vaddr, values[0]);
+        MemoryWrite128(vaddr + 16, values[1]);
+    }
+
+    /// x64 scalar LSE callback. operands={compare, value}; descriptor bits 0..3
+    /// select ADD/CLR/EOR/SET/SMAX/SMIN/UMAX/UMIN/SWP/CAS (0..9), or ordered
+    /// load/store (10/11, with enable_ordered_callbacks). Bits 4..5
+    /// are log2(bytes), bits 6/7 request acquire/release. Return zero-extended
+    /// old/loaded data; ordered store ignores the result and uses operands[1].
+    /// Ordered accesses require natural alignment. Preserve atomicity against
+    /// all memory aliases; on refusal,
+    /// raise MemoryAbort before mutation. Override before enabling callbacks.
+    virtual std::uint64_t MemoryAtomic(VAddr, const std::uint64_t*, std::uint32_t) {
+        std::abort();
+    }
+
     // Writes through these callbacks may not be aligned.
     virtual bool MemoryWriteExclusive8(VAddr /*vaddr*/, std::uint8_t /*value*/, std::uint8_t /*expected*/) { return false; }
     virtual bool MemoryWriteExclusive16(VAddr /*vaddr*/, std::uint16_t /*value*/, std::uint16_t /*expected*/) { return false; }
@@ -164,6 +185,8 @@ struct UserConfig {
 
     /// When set to true, UserCallbacks::DataCacheOperationRaised will be called when any
     /// data cache instruction is executed. Notably DC ZVA will not implicitly do anything.
+    /// On x64, check_halt_on_memory_access also checks MemoryAbort after this
+    /// callback, retaining the instruction PC for a refused zeroing operation.
     /// When set to false, UserCallbacks::DataCacheOperationRaised will never be called.
     /// Executing DC ZVA in this mode will result in zeros being written to memory.
     bool hook_data_cache_operations = false;
@@ -235,6 +258,10 @@ struct UserConfig {
     /// Determines if the above option only triggers when the misalignment straddles a
     /// page boundary.
     bool only_detect_misalignment_via_page_table_on_page_boundary = false;
+    /// If true, only memory reads use page_table. Every memory write calls its
+    /// memory callback, so the embedder can keep write guards, observers and
+    /// locks while loads run inline. x64 only.
+    bool page_table_reads_only = false;
 
     /// Fastmem Pointer
     /// This should point to the beginning of a 2^page_table_address_space_bits bytes
@@ -280,6 +307,21 @@ struct UserConfig {
     /// This allows accurately emulating protection fault handlers. If true, we check
     /// for exit after every data memory access by the emulated program.
     bool check_halt_on_memory_access = false;
+
+    /// x64: combine STP/STNP pairs into one 64/128-bit store, or use
+    /// MemoryWritePair128 for Q-register pairs. The ARM64 host ignores this option.
+    /// The memory callback must either commit the whole span or halt before any
+    /// mutation so the embedding interpreter can preserve partial-fault and
+    /// observer ordering. Not suitable for ordinary partial-write callbacks.
+    bool coalesce_pair_stores = false;
+
+    /// x64 only; requires MemoryAtomic and check_halt_on_memory_access.
+    /// Disabled keeps scalar LSE on InterpreterFallback. CASP is unaffected.
+    bool enable_lse_callbacks = false;
+
+    /// x64 only; route LDAR/STLR through MemoryAtomic for checked alignment,
+    /// ordering and abort-before-mutation. Requires check_halt_on_memory_access.
+    bool enable_ordered_callbacks = false;
 
     /// This option allows you to disable cycle counting. If this is set to false,
     /// AddTicks and GetTicksRemaining are never called, and no cycle counting is done.

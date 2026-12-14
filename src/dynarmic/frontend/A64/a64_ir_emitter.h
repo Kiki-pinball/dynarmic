@@ -71,6 +71,8 @@ public:
     void WriteMemory32(const IR::U64& vaddr, const IR::U32& value, IR::AccType acc_type);
     void WriteMemory64(const IR::U64& vaddr, const IR::U64& value, IR::AccType acc_type);
     void WriteMemory128(const IR::U64& vaddr, const IR::U128& value, IR::AccType acc_type);
+    void WriteMemoryPair128(const IR::U64& vaddr, const IR::U128& low, const IR::U128& high);
+    IR::U64 AtomicMemory(const IR::U64& vaddr, const IR::U128& operands, u32 descriptor);
     IR::U32 ExclusiveWriteMemory8(const IR::U64& vaddr, const IR::U8& value, IR::AccType acc_type);
     IR::U32 ExclusiveWriteMemory16(const IR::U64& vaddr, const IR::U16& value, IR::AccType acc_type);
     IR::U32 ExclusiveWriteMemory32(const IR::U64& vaddr, const IR::U32& value, IR::AccType acc_type);

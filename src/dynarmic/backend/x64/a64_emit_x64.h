@@ -7,6 +7,7 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <tuple>
 
@@ -64,11 +65,15 @@ protected:
     static_assert(sizeof(FastDispatchEntry) == 0x10);
     static constexpr u64 fast_dispatch_table_mask = 0xFFFFF0;
     static constexpr size_t fast_dispatch_table_size = 0x100000;
-    std::array<FastDispatchEntry, fast_dispatch_table_size> fast_dispatch_table;
+    using FastDispatchTable = std::array<FastDispatchEntry, fast_dispatch_table_size>;
+    // This 16-MiB table is unused when fast dispatch is disabled.
+    std::unique_ptr<FastDispatchTable> fast_dispatch_table;
     void ClearFastDispatchTable();
 
     void (*memory_read_128)();
     void (*memory_write_128)();
+    void (*memory_write_pair_128)();
+    void (*memory_atomic)();
     void (*memory_exclusive_write_128)();
     void GenMemory128Accessors();
 

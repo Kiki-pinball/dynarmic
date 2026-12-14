@@ -177,6 +177,10 @@ struct UserConfig {
     /// Determines if the above option only triggers when the misalignment straddles a
     /// page boundary.
     bool only_detect_misalignment_via_page_table_on_page_boundary = false;
+    /// If true, only memory reads use page_table. Every memory write calls its
+    /// memory callback, so the embedder can keep write guards, observers and
+    /// locks while loads run inline. x64 only.
+    bool page_table_reads_only = false;
 
     // Fastmem Pointer
     // This should point to the beginning of a 4GB address space which is in arranged just like

@@ -144,8 +144,8 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
     const auto fastmem_marker = ShouldFastmem(ctx, inst);
 
-    if (!conf.page_table && !fastmem_marker) {
-        // Neither fastmem nor page table: Use callbacks
+    if ((!conf.page_table || conf.page_table_reads_only) && !fastmem_marker) {
+        // Neither fastmem nor a writable page table: Use callbacks
         if constexpr (bitsize == 128) {
             ctx.reg_alloc.Use(args[1], ABI_PARAM2);
             ctx.reg_alloc.Use(args[2], HostLoc::XMM1);

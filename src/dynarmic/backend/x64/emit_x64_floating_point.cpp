@@ -1706,10 +1706,32 @@ static void EmitFPToFixed(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst) {
                 if (!unsigned_) {
                     const Xbyak::Xmm scratch = ctx.reg_alloc.ScratchXmm();
 
-                    ZeroIfNaN<64>(code, src, scratch);
-                    code.minsd(src, code.Const(xword, f64_max_s32));
-                    // maxsd not required as cvttsd2si results in 0x8000'0000 when out of range
-                    code.cvttsd2si(result.cvt32(), src);  // 32 bit gpr
+                    if (truncating && fbits == 0 && ctx.FPCR().Value() == 0) {
+                        // Convert the original value before saturation so SSE
+                        // records invalid/inexact. Clamping first loses IOC on
+                        // positive overflow and NaNs. The integer-indefinite
+                        // result is already the correct negative saturation;
+                        // distinguish positive overflow and NaNs afterwards.
+                        Xbyak::Label nan, end;
+                        code.cvttsd2si(result.cvt32(), src);
+                        code.ucomisd(src, src);
+                        code.jp(nan);
+                        code.cmp(result.cvt32(), 0x8000'0000u);
+                        code.jne(end);
+                        code.movsd(scratch, code.Const(xword, f64_max_s32));
+                        code.ucomisd(src, scratch);
+                        code.jbe(end);
+                        code.mov(result.cvt32(), 0x7FFF'FFFFu);
+                        code.jmp(end);
+                        code.L(nan);
+                        code.xor_(result.cvt32(), result.cvt32());
+                        code.L(end);
+                    } else {
+                        ZeroIfNaN<64>(code, src, scratch);
+                        code.minsd(src, code.Const(xword, f64_max_s32));
+                        // maxsd not required as cvttsd2si results in 0x8000'0000 when out of range
+                        code.cvttsd2si(result.cvt32(), src);  // 32 bit gpr
+                    }
                 } else {
                     code.pxor(xmm0, xmm0);
                     code.maxsd(src, xmm0);  // results in a zero if src is NaN

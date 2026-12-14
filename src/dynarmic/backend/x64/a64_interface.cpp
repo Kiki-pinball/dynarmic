@@ -63,6 +63,8 @@ public:
             , emitter(block_of_code, conf, jit)
             , polyfill_options(GenPolyfillOptions(block_of_code)) {
         ASSERT(conf.page_table_address_space_bits >= 12 && conf.page_table_address_space_bits <= 64);
+        ASSERT(!conf.enable_lse_callbacks || conf.check_halt_on_memory_access);
+        ASSERT(!conf.enable_ordered_callbacks || conf.check_halt_on_memory_access);
     }
 
     ~Impl() = default;
@@ -76,12 +78,13 @@ public:
             this->is_executing = false;
         };
 
-        // TODO: Check code alignment
-
         const CodePtr current_code_ptr = [this] {
+            if (!ValidDispatchPC())
+                return RejectDispatchPC();
             // RSB optimization
             const u32 new_rsb_ptr = (jit_state.rsb_ptr - 1) & A64JitState::RSBPtrMask;
-            if (jit_state.GetUniqueHash() == jit_state.rsb_location_descriptors[new_rsb_ptr]) {
+            if (conf.HasOptimization(OptimizationFlag::ReturnStackBuffer) &&
+                jit_state.GetUniqueHash() == jit_state.rsb_location_descriptors[new_rsb_ptr]) {
                 jit_state.rsb_ptr = new_rsb_ptr;
                 return reinterpret_cast<CodePtr>(jit_state.rsb_codeptrs[new_rsb_ptr]);
             }
@@ -247,11 +250,28 @@ private:
         return IR::LocationDescriptor{jit_state.GetUniqueHash()};
     }
 
+    bool ValidDispatchPC() const {
+        // Check the raw address before the location key discards upper bits.
+        // Users requiring this check at every indirect branch must disable
+        // FastDispatch and ReturnStackBuffer, which bypass this dispatcher.
+        return !(jit_state.pc & 3) &&
+               A64::LocationDescriptor{GetCurrentLocation()}.PC() == jit_state.pc;
+    }
+
+    CodePtr RejectDispatchPC() {
+        HaltExecution(HaltReason::MemoryAbort);
+        return static_cast<CodePtr>(block_of_code.GetForceReturnFromRunCodeAddress());
+    }
+
     CodePtr GetCurrentBlock() {
+        if (!ValidDispatchPC())
+            return RejectDispatchPC();
         return GetBlock(GetCurrentLocation());
     }
 
     CodePtr GetCurrentSingleStep() {
+        if (!ValidDispatchPC())
+            return RejectDispatchPC();
         return GetBlock(A64::LocationDescriptor{GetCurrentLocation()}.SetSingleStepping(true));
     }
 
@@ -270,12 +290,14 @@ private:
         // JIT Compile
         const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
         IR::Block ir_block = A64::Translate(A64::LocationDescriptor{current_location}, get_code,
-                                            {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
+                                            {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct,
+                                             true, conf.coalesce_pair_stores, conf.enable_lse_callbacks,
+                                             conf.enable_ordered_callbacks});
         Optimization::PolyfillPass(ir_block, polyfill_options);
         Optimization::A64CallbackConfigPass(ir_block, conf);
         Optimization::NamingPass(ir_block);
-        if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
-            Optimization::A64GetSetElimination(ir_block);
+        if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
+            Optimization::A64GetSetElimination(ir_block, conf.check_halt_on_memory_access);
             Optimization::DeadCodeElimination(ir_block);
         }
         if (conf.HasOptimization(OptimizationFlag::ConstProp)) {

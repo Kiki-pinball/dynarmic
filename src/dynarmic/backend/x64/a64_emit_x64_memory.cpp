@@ -79,6 +79,29 @@ void A64EmitX64::GenMemory128Accessors() {
     PerfMapRegister(memory_write_128, code.getCurr(), "a64_memory_write_128");
 
     code.align();
+    memory_write_pair_128 = code.getCurr<void (*)()>();
+    // A pointer to two vectors has the same ABI on Windows and SysV. Keep the
+    // temporary outside the caller's shadow space and preserve stack alignment.
+    code.sub(rsp, 8 + 32 + ABI_SHADOW_SPACE);
+    code.lea(code.ABI_PARAM3, ptr[rsp + ABI_SHADOW_SPACE]);
+    code.movaps(xword[code.ABI_PARAM3], xmm1);
+    code.movaps(xword[code.ABI_PARAM3 + 16], xmm2);
+    Devirtualize<&A64::UserCallbacks::MemoryWritePair128>(conf.callbacks).EmitCall(code);
+    code.add(rsp, 8 + 32 + ABI_SHADOW_SPACE);
+    code.ret();
+    PerfMapRegister(memory_write_pair_128, code.getCurr(), "a64_memory_write_pair_128");
+
+    code.align();
+    memory_atomic = code.getCurr<void (*)()>();
+    code.sub(rsp, 8 + 16 + ABI_SHADOW_SPACE);
+    code.lea(code.ABI_PARAM3, ptr[rsp + ABI_SHADOW_SPACE]);
+    code.movaps(xword[code.ABI_PARAM3], xmm1);
+    Devirtualize<&A64::UserCallbacks::MemoryAtomic>(conf.callbacks).EmitCall(code);
+    code.add(rsp, 8 + 16 + ABI_SHADOW_SPACE);
+    code.ret();
+    PerfMapRegister(memory_atomic, code.getCurr(), "a64_memory_atomic");
+
+    code.align();
     memory_exclusive_write_128 = code.getCurr<void (*)()>();
 #ifdef _WIN32
     code.sub(rsp, 8 + 32 + ABI_SHADOW_SPACE);
@@ -321,6 +344,28 @@ void A64EmitX64::EmitA64WriteMemory64(A64EmitContext& ctx, IR::Inst* inst) {
 
 void A64EmitX64::EmitA64WriteMemory128(A64EmitContext& ctx, IR::Inst* inst) {
     EmitMemoryWrite<128, &A64::UserCallbacks::MemoryWrite64>(ctx, inst);
+}
+
+void A64EmitX64::EmitA64WriteMemoryPair128(A64EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.Use(args[1], ABI_PARAM2);
+    ctx.reg_alloc.Use(args[2], HostLoc::XMM1);
+    ctx.reg_alloc.Use(args[3], HostLoc::XMM2);
+    ctx.reg_alloc.EndOfAllocScope();
+    ctx.reg_alloc.HostCall(nullptr);
+    code.CallFunction(memory_write_pair_128);
+    EmitCheckMemoryAbort(ctx, inst);
+}
+
+void A64EmitX64::EmitA64AtomicMemory(A64EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.Use(args[1], ABI_PARAM2);
+    ctx.reg_alloc.Use(args[2], HostLoc::XMM1);
+    ctx.reg_alloc.Use(args[3], ABI_PARAM4);
+    ctx.reg_alloc.EndOfAllocScope();
+    ctx.reg_alloc.HostCall(inst);
+    code.CallFunction(memory_atomic);
+    EmitCheckMemoryAbort(ctx, inst);
 }
 
 void A64EmitX64::EmitA64ClearExclusive(A64EmitContext&, IR::Inst*) {
