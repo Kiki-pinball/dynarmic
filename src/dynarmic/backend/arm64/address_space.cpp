@@ -95,6 +95,9 @@ void AddressSpace::ClearCache() {
     block_infos.clear();
     block_references.clear();
     code.set_offset(prelude_info.end_of_prelude);
+    if (prelude_info.end_of_prelude > 0) {
+        mem.decommit_unused(static_cast<size_t>(prelude_info.end_of_prelude));
+    }
 }
 
 void AddressSpace::DumpDisassembly() const {
@@ -113,6 +116,7 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
     }
 
     UnprotectCodeMemory();
+    mem.reclaim_for_write();
 
     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
 

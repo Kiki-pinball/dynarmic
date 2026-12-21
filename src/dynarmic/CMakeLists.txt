@@ -52,6 +52,8 @@ add_library(dynarmic
     common/llvm_disassemble.cpp
     common/llvm_disassemble.h
     common/lut_from_list.h
+    common/map_jit_arena.cpp
+    common/map_jit_arena.h
     common/math_util.cpp
     common/math_util.h
     common/memory_pool.cpp
@@ -352,6 +354,8 @@ if ("arm64" IN_LIST ARCHITECTURE)
         backend/arm64/abi.h
         backend/arm64/address_space.cpp
         backend/arm64/address_space.h
+        backend/arm64/code_block.cpp
+        backend/arm64/code_block.h
         backend/arm64/devirtualize.h
         backend/arm64/emit_arm64.cpp
         backend/arm64/emit_arm64.h

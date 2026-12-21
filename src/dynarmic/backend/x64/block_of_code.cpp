@@ -13,6 +13,7 @@
 #endif
 
 #ifdef __APPLE__
+#    include <TargetConditionals.h>
 #    include <errno.h>
 #    include <fmt/format.h>
 #    include <sys/sysctl.h>
@@ -31,6 +32,7 @@
 #include "dynarmic/backend/x64/hostloc.h"
 #include "dynarmic/backend/x64/perf_map.h"
 #include "dynarmic/backend/x64/stack_layout.h"
+#include "dynarmic/common/map_jit_arena.h"
 
 namespace Dynarmic::Backend::X64 {
 
@@ -78,6 +80,39 @@ public:
 
     void free(uint8_t* p) override {
         VirtualFree(static_cast<void*>(p), 0, MEM_RELEASE);
+    }
+
+    bool useProtect() const override { return false; }
+#elif defined(__APPLE__) && !TARGET_OS_IPHONE
+    struct ArenaHeader {
+        size_t offset;
+        size_t allocated;
+    };
+
+    uint8_t* alloc(size_t size) override {
+        const size_t page_size = Dynarmic::Common::HostPageSize();
+        if (size > SIZE_MAX - page_size) {
+            throw Xbyak::Error(Xbyak::ERR_CANT_ALLOC);
+        }
+        void* raw = nullptr;
+        size_t offset = 0;
+        size_t allocated = 0;
+        if (!Dynarmic::Common::SharedMapJitArena::Instance().Allocate(size + page_size, raw, offset, allocated)) {
+            throw Xbyak::Error(Xbyak::ERR_CANT_ALLOC);
+        }
+        const ArenaHeader header{offset, allocated};
+        std::memcpy(raw, &header, sizeof(header));
+        return static_cast<uint8_t*>(raw) + page_size;
+    }
+
+    void free(uint8_t* p) override {
+        if (!p) {
+            return;
+        }
+        const size_t page_size = Dynarmic::Common::HostPageSize();
+        ArenaHeader header{};
+        std::memcpy(&header, p - page_size, sizeof(header));
+        Dynarmic::Common::SharedMapJitArena::Instance().Free(header.offset, header.allocated);
     }
 
     bool useProtect() const override { return false; }

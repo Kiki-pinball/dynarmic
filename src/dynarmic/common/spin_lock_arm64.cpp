@@ -5,10 +5,10 @@
 
 #include <mutex>
 
-#include <oaknut/code_block.hpp>
 #include <oaknut/oaknut.hpp>
 
 #include "dynarmic/backend/arm64/abi.h"
+#include "dynarmic/backend/arm64/code_block.h"
 #include "dynarmic/common/spin_lock.h"
 
 namespace Dynarmic {
@@ -42,7 +42,7 @@ struct SpinLockImpl {
 
     void Initialize();
 
-    oaknut::CodeBlock mem;
+    Backend::Arm64::CodeBlock mem;
     oaknut::CodeGenerator code;
 
     void (*lock)(volatile int*);
