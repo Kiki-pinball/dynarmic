@@ -2154,3 +2154,96 @@ TEST_CASE("A64: SQABS", "[a64]") {
     CHECK(jit.GetVector(13) == Vector{0x763E4B7043BC0AC5, 0x5FDD5D671D399E2});
     CHECK(FP::FPSR{(uint32_t)jit.GetRegister(13)}.QC() == 0);
 }
+
+TEST_CASE("A64: Checked callback exits preserve the faulting PC", "[a64][callbacks]") {
+    struct Env final : A64TestEnv {
+        A64::Jit* cpu{};
+        u64 address{};
+        u64 operand{};
+        u32 operation{};
+        std::array<Vector, 2> pair{};
+        size_t count{};
+
+        u32 MemoryRead32(u64 addr) override {
+            address = addr;
+            cpu->HaltExecution(HaltReason::MemoryAbort);
+            return 0xdeadbeef;
+        }
+        u64 MemoryAtomic(u64 addr, const u64* operands, u32 desc) override {
+            address = addr;
+            operand = operands[1];
+            operation = desc;
+            return 42;
+        }
+        void MemoryWritePair128(u64 addr, const Vector* values) override {
+            address = addr;
+            pair = {values[0], values[1]};
+            cpu->HaltExecution(HaltReason::MemoryAbort);
+        }
+        void InterpreterFallback(u64 pc, size_t num_instructions) override {
+            address = pc;
+            count = num_instructions;
+        }
+    } env;
+
+    A64::UserConfig config{&env};
+    config.check_halt_on_memory_access = true;
+    config.enable_lse_callbacks = true;
+    config.enable_ordered_callbacks = true;
+    config.coalesce_pair_stores = true;
+    A64::Jit jit{config};
+    env.cpu = &jit;
+    env.code_mem_start_address = 0x1000;
+    jit.SetPC(0x1000);
+    jit.SetRegister(0, 0x1234);
+    jit.SetRegister(1, 7);
+    jit.SetRegister(2, 0x4000);
+    env.ticks_left = 1;
+
+    SECTION("an aborted load does not write the destination") {
+        env.code_mem = {0xb9400040};  // LDR W0, [X2]
+        REQUIRE(Has(jit.Step(), HaltReason::MemoryAbort));
+        REQUIRE(env.address == 0x4000);
+        REQUIRE(jit.GetRegister(0) == 0x1234);
+        REQUIRE(jit.GetPC() == 0x1000);
+    }
+
+    SECTION("atomic operands and descriptor survive the call boundary") {
+        env.code_mem = {0xb8e10040};  // LDADDAL W1, W0, [X2]
+        jit.Step();
+        REQUIRE(env.address == 0x4000);
+        REQUIRE(env.operand == 7);
+        REQUIRE(env.operation == 0xe0);
+        REQUIRE(jit.GetRegister(0) == 42);
+        REQUIRE(jit.GetPC() == 0x1004);
+    }
+
+    SECTION("a vector pair arrives together before writeback") {
+        env.code_mem = {0xad000440};  // STP Q0, Q1, [X2]
+        jit.SetVector(0, {1, 2});
+        jit.SetVector(1, {3, 4});
+        REQUIRE(Has(jit.Step(), HaltReason::MemoryAbort));
+        REQUIRE(env.address == 0x4000);
+        REQUIRE(env.pair[0] == Vector{1, 2});
+        REQUIRE(env.pair[1] == Vector{3, 4});
+        REQUIRE(jit.GetPC() == 0x1000);
+    }
+
+    SECTION("an unsupported instruction returns to its interpreter") {
+        config.enable_lse_callbacks = false;
+        A64::Jit fallback{config};
+        env.cpu = &fallback;
+        env.code_mem = {0xb8e10040};  // LDADDAL without LSE callbacks
+        fallback.SetPC(0x1000);
+        fallback.Step();
+        REQUIRE(env.address == 0x1000);
+        REQUIRE(env.count == 1);
+        REQUIRE(fallback.GetPC() == 0x1000);
+    }
+
+    SECTION("an invalid PC never aliases a valid block") {
+        jit.SetPC(0x1001);
+        REQUIRE(Has(jit.Step(), HaltReason::MemoryAbort));
+        REQUIRE(jit.GetPC() == 0x1001);
+    }
+}

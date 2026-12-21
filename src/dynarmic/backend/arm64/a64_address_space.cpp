@@ -10,6 +10,7 @@
 #include "dynarmic/backend/arm64/devirtualize.h"
 #include "dynarmic/backend/arm64/emit_arm64.h"
 #include "dynarmic/backend/arm64/stack_layout.h"
+#include "dynarmic/common/atomic.h"
 #include "dynarmic/common/cast_util.h"
 #include "dynarmic/frontend/A64/a64_location_descriptor.h"
 #include "dynarmic/frontend/A64/translate/a64_translate.h"
@@ -324,13 +325,17 @@ static void* EmitExclusiveWrite128CallTrampoline(oaknut::CodeGenerator& code, co
 A64AddressSpace::A64AddressSpace(const A64::UserConfig& conf)
         : AddressSpace(conf.code_cache_size)
         , conf(conf) {
+    ASSERT(!conf.enable_lse_callbacks || conf.check_halt_on_memory_access);
+    ASSERT(!conf.enable_ordered_callbacks || conf.check_halt_on_memory_access);
     EmitPrelude();
 }
 
 IR::Block A64AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
     const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
     IR::Block ir_block = A64::Translate(A64::LocationDescriptor{descriptor}, get_code,
-                                        {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
+                                        {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct,
+                                         true, conf.coalesce_pair_stores, conf.enable_lse_callbacks,
+                                         conf.enable_ordered_callbacks});
 
     Optimization::A64CallbackConfigPass(ir_block, conf);
     Optimization::NamingPass(ir_block);
@@ -390,6 +395,9 @@ void A64AddressSpace::EmitPrelude() {
     prelude_info.exclusive_write_memory_64 = EmitExclusiveWriteCallTrampoline<&A64::UserCallbacks::MemoryWriteExclusive64, u64>(code, conf);
     prelude_info.exclusive_write_memory_128 = EmitExclusiveWrite128CallTrampoline(code, conf);
     prelude_info.call_svc = EmitCallTrampoline<&A64::UserCallbacks::CallSVC>(code, conf.callbacks);
+    prelude_info.interpreter_fallback = EmitCallTrampoline<&A64::UserCallbacks::InterpreterFallback>(code, conf.callbacks);
+    prelude_info.write_memory_pair_128 = EmitCallTrampoline<&A64::UserCallbacks::MemoryWritePair128>(code, conf.callbacks);
+    prelude_info.atomic_memory = EmitCallTrampoline<&A64::UserCallbacks::MemoryAtomic>(code, conf.callbacks);
     prelude_info.exception_raised = EmitCallTrampoline<&A64::UserCallbacks::ExceptionRaised>(code, conf.callbacks);
     prelude_info.isb_raised = EmitCallTrampoline<&A64::UserCallbacks::InstructionSynchronizationBarrierRaised>(code, conf.callbacks);
     prelude_info.ic_raised = EmitCallTrampoline<&A64::UserCallbacks::InstructionCacheOperationRaised>(code, conf.callbacks);
@@ -494,11 +502,16 @@ void A64AddressSpace::EmitPrelude() {
 
         code.LDR(X0, l_this);
         code.MOV(X1, Xstate);
+        code.MOV(X2, Xhalt);
         code.LDR(Xscratch0, l_addr);
         code.BLR(Xscratch0);
         code.BR(X0);
 
-        const auto fn = [](A64AddressSpace& self, A64JitState& context) -> CodePtr {
+        const auto fn = [](A64AddressSpace& self, A64JitState& context, volatile u32* halt_reason) -> CodePtr {
+            if (!context.ValidDispatchPC()) {
+                Atomic::Or(halt_reason, static_cast<u32>(HaltReason::MemoryAbort));
+                return static_cast<CodePtr>(self.prelude_info.return_from_run_code);
+            }
             return self.GetOrEmit(context.GetLocationDescriptor());
         };
 
@@ -555,6 +568,7 @@ EmitConfig A64AddressSpace::GetEmitConfig() {
         .tpidr_el0 = conf.tpidr_el0,
 
         .check_halt_on_memory_access = conf.check_halt_on_memory_access,
+        .page_table_reads_only = conf.page_table_reads_only,
 
         .page_table_pointer = mcl::bit_cast<u64>(conf.page_table),
         .page_table_address_space_bits = conf.page_table_address_space_bits,

@@ -103,7 +103,7 @@ struct UserCallbacks {
     virtual void MemoryWrite64(VAddr vaddr, std::uint64_t value) = 0;
     virtual void MemoryWrite128(VAddr vaddr, Vector value) = 0;
 
-    /// Used only by x64 coalesce_pair_stores for a Q-register pair. Override
+    /// Used by coalesce_pair_stores for a Q-register pair. Override
     /// with an all-or-nothing callback when precise abort/replay is required.
     /// The two vectors are contiguous and valid only during this call.
     virtual void MemoryWritePair128(VAddr vaddr, const Vector* values) {
@@ -111,7 +111,7 @@ struct UserCallbacks {
         MemoryWrite128(vaddr + 16, values[1]);
     }
 
-    /// x64 scalar LSE callback. operands={compare, value}; descriptor bits 0..3
+    /// Scalar LSE callback. operands={compare, value}; descriptor bits 0..3
     /// select ADD/CLR/EOR/SET/SMAX/SMIN/UMAX/UMIN/SWP/CAS (0..9), or ordered
     /// load/store (10/11, with enable_ordered_callbacks). Bits 4..5
     /// are log2(bytes), bits 6/7 request acquire/release. Return zero-extended
@@ -185,7 +185,7 @@ struct UserConfig {
 
     /// When set to true, UserCallbacks::DataCacheOperationRaised will be called when any
     /// data cache instruction is executed. Notably DC ZVA will not implicitly do anything.
-    /// On x64, check_halt_on_memory_access also checks MemoryAbort after this
+    /// When enabled, check_halt_on_memory_access also checks MemoryAbort after this
     /// callback, retaining the instruction PC for a refused zeroing operation.
     /// When set to false, UserCallbacks::DataCacheOperationRaised will never be called.
     /// Executing DC ZVA in this mode will result in zeros being written to memory.
@@ -260,7 +260,7 @@ struct UserConfig {
     bool only_detect_misalignment_via_page_table_on_page_boundary = false;
     /// If true, only memory reads use page_table. Every memory write calls its
     /// memory callback, so the embedder can keep write guards, observers and
-    /// locks while loads run inline. x64 only.
+    /// locks while loads run inline.
     bool page_table_reads_only = false;
 
     /// Fastmem Pointer
@@ -308,18 +308,18 @@ struct UserConfig {
     /// for exit after every data memory access by the emulated program.
     bool check_halt_on_memory_access = false;
 
-    /// x64: combine STP/STNP pairs into one 64/128-bit store, or use
-    /// MemoryWritePair128 for Q-register pairs. The ARM64 host ignores this option.
+    /// Combine STP/STNP pairs into one 64/128-bit store, or use
+    /// MemoryWritePair128 for Q-register pairs.
     /// The memory callback must either commit the whole span or halt before any
     /// mutation so the embedding interpreter can preserve partial-fault and
     /// observer ordering. Not suitable for ordinary partial-write callbacks.
     bool coalesce_pair_stores = false;
 
-    /// x64 only; requires MemoryAtomic and check_halt_on_memory_access.
+    /// Requires MemoryAtomic and check_halt_on_memory_access.
     /// Disabled keeps scalar LSE on InterpreterFallback. CASP is unaffected.
     bool enable_lse_callbacks = false;
 
-    /// x64 only; route LDAR/STLR through MemoryAtomic for checked alignment,
+    /// Route LDAR/STLR through MemoryAtomic for checked alignment,
     /// ordering and abort-before-mutation. Requires check_halt_on_memory_access.
     bool enable_ordered_callbacks = false;
 

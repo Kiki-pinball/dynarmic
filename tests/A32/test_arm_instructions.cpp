@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <memory>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "./testenv.h"
@@ -701,4 +703,39 @@ TEST_CASE("arm: tbx", "[arm][A32]") {
 
     REQUIRE(jit.ExtRegs()[19 * 2 + 0] == 0x05'02'01'00);
     REQUIRE(jit.ExtRegs()[19 * 2 + 1] == 0x20'1F'10'0F);
+}
+
+TEST_CASE("arm: a refused store stops at its instruction", "[arm][A32][callbacks]") {
+    struct Env final : ArmTestEnv {
+        A32::Jit* cpu{};
+        u32 address{};
+
+        void MemoryWrite32(u32 addr, u32) override {
+            address = addr;
+            cpu->HaltExecution(HaltReason::MemoryAbort);
+        }
+    } env;
+
+    auto config = GetUserConfig(&env);
+    config.check_halt_on_memory_access = true;
+    auto pages = std::make_unique<std::array<u8*, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>>();
+    SECTION("page table miss") {
+        config.page_table = pages.get();
+    }
+    SECTION("callback only") {
+        config.page_table = nullptr;
+    }
+
+    A32::Jit jit{config};
+    env.cpu = &jit;
+    env.code_mem = {0xe5821000, 0xe3a00002, 0xeafffffe};  // STR R1, [R2]; MOV R0, #2; B .
+    env.ticks_left = 2;
+    jit.SetCpsr(0x000001d0);
+    jit.Regs()[0] = 1;
+    jit.Regs()[2] = 0x20000;
+    jit.Regs()[15] = 0;
+    REQUIRE(Has(jit.Run(), HaltReason::MemoryAbort));
+    REQUIRE(env.address == 0x20000);
+    REQUIRE(jit.Regs()[0] == 1);
+    REQUIRE(jit.Regs()[15] == 0);
 }

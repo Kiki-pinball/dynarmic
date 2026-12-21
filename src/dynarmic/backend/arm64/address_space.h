@@ -125,6 +125,9 @@ protected:
 
         void* call_svc;
         void* exception_raised;
+        void* interpreter_fallback;
+        void* write_memory_pair_128;
+        void* atomic_memory;
         void* dc_raised;
         void* ic_raised;
         void* isb_raised;

@@ -101,14 +101,36 @@ void EmitIR<IR::Opcode::A64WriteMemory128>(oaknut::CodeGenerator& code, EmitCont
 }
 
 template<>
-void EmitIR<IR::Opcode::A64WriteMemoryPair128>(oaknut::CodeGenerator&, EmitContext&, IR::Inst*) {
-    // The ARM64 host does not enable the x64 coalescing translation option.
-    ASSERT_FALSE("Coalesced vector-pair stores are only emitted for the x64 host");
+void EmitIR<IR::Opcode::A64WriteMemoryPair128>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.PrepareForCall({}, args[1], args[2], args[3]);
+    // The callback takes a pointer to two consecutive guest vectors.
+    code.SUB(SP, SP, 32);
+    code.STR(Q0, SP, 0);
+    code.STR(Q1, SP, 16);
+    code.MOV(X2, SP);
+    EmitRelocation(code, ctx, LinkTarget::WriteMemoryPair128);
+    code.ADD(SP, SP, 32);
+    oaknut::Label end;
+    ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
+    code.l(end);
 }
 
 template<>
-void EmitIR<IR::Opcode::A64AtomicMemory>(oaknut::CodeGenerator&, EmitContext&, IR::Inst*) {
-    ASSERT_FALSE("LSE callback IR is only emitted for the x64 host");
+void EmitIR<IR::Opcode::A64AtomicMemory>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    ctx.reg_alloc.PrepareForCall({}, args[1], args[2], args[3]);
+    // The packed operand uses Q0, so the descriptor arrives in W2.
+    code.MOV(W3, W2);
+    code.SUB(SP, SP, 16);
+    code.STR(Q0, SP, 0);
+    code.MOV(X2, SP);
+    EmitRelocation(code, ctx, LinkTarget::AtomicMemory);
+    code.ADD(SP, SP, 16);
+    oaknut::Label end;
+    ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
+    code.l(end);
+    ctx.reg_alloc.DefineAsRegister(inst, X0);
 }
 
 template<>

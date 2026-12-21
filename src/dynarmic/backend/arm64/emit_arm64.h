@@ -75,6 +75,9 @@ enum class LinkTarget {
     ExclusiveWriteMemory128,
     CallSVC,
     ExceptionRaised,
+    InterpreterFallback,
+    WriteMemoryPair128,
+    AtomicMemory,
     InstructionSynchronizationBarrierRaised,
     InstructionCacheOperationRaised,
     DataCacheOperationRaised,
@@ -121,6 +124,7 @@ struct EmitConfig {
 
     // Memory
     bool check_halt_on_memory_access;
+    bool page_table_reads_only = false;
 
     // Page table
     u64 page_table_pointer;

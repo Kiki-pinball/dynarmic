@@ -625,6 +625,14 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
     code.l(*end);
 }
 
+// Callback-only accesses must stop before the destination or writeback
+// register is committed, just like page-table misses.
+void CheckCallbackAbort(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    oaknut::Label end;
+    ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
+    code.l(end);
+}
+
 }  // namespace
 
 template<size_t bitsize>
@@ -635,28 +643,32 @@ void EmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* ins
         InlinePageTableEmitReadMemory<bitsize>(code, ctx, inst);
     } else {
         CallbackOnlyEmitReadMemory<bitsize>(code, ctx, inst);
+        CheckCallbackAbort(code, ctx, inst);
     }
 }
 
 template<size_t bitsize>
 void EmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     CallbackOnlyEmitExclusiveReadMemory<bitsize>(code, ctx, inst);
+    CheckCallbackAbort(code, ctx, inst);
 }
 
 template<size_t bitsize>
 void EmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     if (const auto marker = ShouldFastmem(ctx, inst)) {
         FastmemEmitWriteMemory<bitsize>(code, ctx, inst, *marker);
-    } else if (ctx.conf.page_table_pointer != 0) {
+    } else if (ctx.conf.page_table_pointer != 0 && !ctx.conf.page_table_reads_only) {
         InlinePageTableEmitWriteMemory<bitsize>(code, ctx, inst);
     } else {
         CallbackOnlyEmitWriteMemory<bitsize>(code, ctx, inst);
+        CheckCallbackAbort(code, ctx, inst);
     }
 }
 
 template<size_t bitsize>
 void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     CallbackOnlyEmitExclusiveWriteMemory<bitsize>(code, ctx, inst);
+    CheckCallbackAbort(code, ctx, inst);
 }
 
 template void EmitReadMemory<8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);

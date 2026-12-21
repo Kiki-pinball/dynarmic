@@ -27,6 +27,11 @@ struct A64JitState {
     u32 fpsr = 0;
     u32 fpcr = 0;
 
+    bool ValidDispatchPC() const {
+        // Check the raw PC before the location key drops its upper bits.
+        return !(pc & 3) && A64::LocationDescriptor{GetLocationDescriptor()}.PC() == pc;
+    }
+
     IR::LocationDescriptor GetLocationDescriptor() const {
         const u64 fpcr_u64 = static_cast<u64>(fpcr & A64::LocationDescriptor::fpcr_mask) << A64::LocationDescriptor::fpcr_shift;
         const u64 pc_u64 = pc & A64::LocationDescriptor::pc_mask;
