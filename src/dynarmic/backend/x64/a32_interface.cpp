@@ -230,7 +230,9 @@ private:
             Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
         }
         Optimization::IdentityRemovalPass(ir_block);
+#if !defined(NDEBUG)
         Optimization::VerificationPass(ir_block);
+#endif
         return emitter.Emit(ir_block);
     }
 

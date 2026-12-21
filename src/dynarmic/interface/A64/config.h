@@ -262,6 +262,14 @@ struct UserConfig {
     /// memory callback, so the embedder can keep write guards, observers and
     /// locks while loads run inline.
     bool page_table_reads_only = false;
+    /// If true, bit 0 of each page_table entry indicates write permission (1 =
+    /// readable and writable, 0 = read-only or unmapped). Entries with a
+    /// non-zero masked base pointer are readable inline for ordinary loads;
+    /// writes (and ordered loads on x64, which use LOCK RMW instructions)
+    /// require bit 0 set and otherwise fall back to callbacks. Callers must
+    /// ensure valid fast-path host pointers are at least 2-byte aligned and
+    /// never tag a null entry.
+    bool page_table_writable_bit = false;
 
     /// Fastmem Pointer
     /// This should point to the beginning of a 2^page_table_address_space_bits bytes

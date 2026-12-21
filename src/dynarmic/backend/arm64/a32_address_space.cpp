@@ -179,7 +179,9 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
         Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
     }
     Optimization::IdentityRemovalPass(ir_block);
+#if !defined(NDEBUG)
     Optimization::VerificationPass(ir_block);
+#endif
 
     return ir_block;
 }
@@ -390,6 +392,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .absolute_offset_page_table = conf.absolute_offset_page_table,
         .detect_misaligned_access_via_page_table = conf.detect_misaligned_access_via_page_table,
         .only_detect_misalignment_via_page_table_on_page_boundary = conf.only_detect_misalignment_via_page_table_on_page_boundary,
+        .page_table_writable_bit = conf.page_table_writable_bit,
 
         .fastmem_pointer = conf.fastmem_pointer,
         .recompile_on_fastmem_failure = conf.recompile_on_fastmem_failure,

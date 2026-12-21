@@ -36,7 +36,9 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
         Optimization::ConstantPropagation(ir_block);
         Optimization::DeadCodeElimination(ir_block);
     }
+#if !defined(NDEBUG)
     Optimization::VerificationPass(ir_block);
+#endif
 
     return ir_block;
 }

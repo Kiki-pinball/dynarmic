@@ -134,6 +134,7 @@ struct EmitConfig {
     bool absolute_offset_page_table;
     u8 detect_misaligned_access_via_page_table;
     bool only_detect_misalignment_via_page_table_on_page_boundary;
+    bool page_table_writable_bit;
 
     // Fastmem
     std::optional<u64> fastmem_pointer;

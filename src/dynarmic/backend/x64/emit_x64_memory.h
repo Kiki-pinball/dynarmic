@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <algorithm>
 #include <mcl/bit_cast.hpp>
 #include <xbyak/xbyak.h>
 
@@ -69,10 +70,35 @@ void EmitDetectMisalignedVAddr(BlockOfCode& code, EmitContext& ctx, size_t bitsi
 }
 
 template<typename EmitContext>
-Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr);
+void EmitDecodePageTableEntry(BlockOfCode& code, const EmitContext& ctx, Xbyak::Reg64 page, Xbyak::Label& abort, bool require_writable) {
+    if (ctx.conf.page_table_writable_bit) {
+        if (require_writable) {
+            code.btr(page, 0);
+            code.jnc(abort, code.T_NEAR);
+            if (ctx.conf.page_table_pointer_mask_bits > 1) {
+                code.and_(page, ~u32(0) << ctx.conf.page_table_pointer_mask_bits);
+                code.jz(abort, code.T_NEAR);
+            }
+        } else {
+            const int mask_bits = std::max(ctx.conf.page_table_pointer_mask_bits, 1);
+            code.and_(page, ~u32(0) << mask_bits);
+            code.jz(abort, code.T_NEAR);
+        }
+    } else {
+        if (ctx.conf.page_table_pointer_mask_bits == 0) {
+            code.test(page, page);
+        } else {
+            code.and_(page, ~u32(0) << ctx.conf.page_table_pointer_mask_bits);
+        }
+        code.jz(abort, code.T_NEAR);
+    }
+}
+
+template<typename EmitContext>
+Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool require_writable);
 
 template<>
-[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr) {
+[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool require_writable) {
     const Xbyak::Reg64 page = ctx.reg_alloc.ScratchGpr();
     const Xbyak::Reg32 tmp = ctx.conf.absolute_offset_page_table ? page.cvt32() : ctx.reg_alloc.ScratchGpr().cvt32();
 
@@ -84,12 +110,7 @@ template<>
     code.shr(tmp, static_cast<int>(page_bits));
 
     code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
-    if (ctx.conf.page_table_pointer_mask_bits == 0) {
-        code.test(page, page);
-    } else {
-        code.and_(page, ~u32(0) << ctx.conf.page_table_pointer_mask_bits);
-    }
-    code.jz(abort, code.T_NEAR);
+    EmitDecodePageTableEntry(code, ctx, page, abort, require_writable);
     if (ctx.conf.absolute_offset_page_table) {
         return page + vaddr;
     }
@@ -99,7 +120,7 @@ template<>
 }
 
 template<>
-[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A64EmitContext>(BlockOfCode& code, A64EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr) {
+[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A64EmitContext>(BlockOfCode& code, A64EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool require_writable) {
     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
 
@@ -137,12 +158,7 @@ template<>
         code.jnz(abort, code.T_NEAR);
     }
     code.mov(page, qword[r14 + tmp * sizeof(void*)]);
-    if (ctx.conf.page_table_pointer_mask_bits == 0) {
-        code.test(page, page);
-    } else {
-        code.and_(page, ~u32(0) << ctx.conf.page_table_pointer_mask_bits);
-    }
-    code.jz(abort, code.T_NEAR);
+    EmitDecodePageTableEntry(code, ctx, page, abort, require_writable);
     if (ctx.conf.absolute_offset_page_table) {
         return page + vaddr;
     }

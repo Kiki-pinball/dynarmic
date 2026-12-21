@@ -18,6 +18,7 @@ inline size_t GetExclusiveMonitorProcessorCount(ExclusiveMonitor* monitor) {
 }
 
 inline VAddr* GetExclusiveMonitorAddressPointer(ExclusiveMonitor* monitor, size_t index) {
+    monitor->external_access.store(true, std::memory_order_relaxed);
     return monitor->exclusive_addresses.data() + index;
 }
 

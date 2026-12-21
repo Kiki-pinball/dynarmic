@@ -250,7 +250,7 @@ void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oa
 // May use Xscratch1 as scratch register
 // Address to read/write = [ret0 + ret1], ret0 is always Xscratch0 and ret1 is either Xaddr or Xscratch1
 // Trashes NZCV
-template<size_t bitsize>
+template<size_t bitsize, bool for_write>
 std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     const size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_bits;
     const size_t unused_top_bits = 64 - ctx.conf.page_table_address_space_bits;
@@ -267,7 +267,15 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
 
     code.LDR(Xscratch0, Xpagetable, Xscratch0, LSL, 3);
 
-    if (ctx.conf.page_table_pointer_mask_bits != 0) {
+    if (ctx.conf.page_table_writable_bit) {
+        if constexpr (for_write) {
+            code.TST(Xscratch0, 1);
+            code.B(EQ, *fallback);
+        }
+        const int mask_bits = std::max(ctx.conf.page_table_pointer_mask_bits, 1);
+        const u64 mask = u64(~u64(0)) << mask_bits;
+        code.AND(Xscratch0, Xscratch0, mask);
+    } else if (ctx.conf.page_table_pointer_mask_bits != 0) {
         const u64 mask = u64(~u64(0)) << ctx.conf.page_table_pointer_mask_bits;
         code.AND(Xscratch0, Xscratch0, mask);
     }
@@ -282,7 +290,7 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
 }
 
 template<std::size_t bitsize>
-CodePtr EmitMemoryLdr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg Xbase, oaknut::XReg Xoffset, bool ordered, bool extend32 = false) {
+CodePtr EmitMemoryLdr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg Xbase, oaknut::XReg Xoffset, bool ordered, bool extend32 = false, const SharedLabel* alignment_fallback = nullptr) {
     const auto index_ext = extend32 ? oaknut::IndexExt::UXTW : oaknut::IndexExt::LSL;
     const auto add_ext = extend32 ? oaknut::AddSubExt::UXTW : oaknut::AddSubExt::LSL;
     const auto Roffset = extend32 ? oaknut::RReg{Xoffset.toW()} : oaknut::RReg{Xoffset};
@@ -291,6 +299,12 @@ CodePtr EmitMemoryLdr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
 
     if (ordered) {
         code.ADD(Xscratch0, Xbase, Roffset, add_ext);
+        if constexpr (bitsize == 16 || bitsize == 32 || bitsize == 64) {
+            if (alignment_fallback) {
+                code.TST(Xscratch0, (bitsize / 8) - 1);
+                code.B(NE, **alignment_fallback);
+            }
+        }
 
         fastmem_location = code.xptr<CodePtr>();
 
@@ -342,7 +356,7 @@ CodePtr EmitMemoryLdr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
 }
 
 template<std::size_t bitsize>
-CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg Xbase, oaknut::XReg Xoffset, bool ordered, bool extend32 = false) {
+CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg Xbase, oaknut::XReg Xoffset, bool ordered, bool extend32 = false, const SharedLabel* alignment_fallback = nullptr) {
     const auto index_ext = extend32 ? oaknut::IndexExt::UXTW : oaknut::IndexExt::LSL;
     const auto add_ext = extend32 ? oaknut::AddSubExt::UXTW : oaknut::AddSubExt::LSL;
     const auto Roffset = extend32 ? oaknut::RReg{Xoffset.toW()} : oaknut::RReg{Xoffset};
@@ -351,6 +365,12 @@ CodePtr EmitMemoryStr(oaknut::CodeGenerator& code, int value_idx, oaknut::XReg X
 
     if (ordered) {
         code.ADD(Xscratch0, Xbase, Roffset, add_ext);
+        if constexpr (bitsize == 16 || bitsize == 32 || bitsize == 64) {
+            if (alignment_fallback) {
+                code.TST(Xscratch0, (bitsize / 8) - 1);
+                code.B(NE, **alignment_fallback);
+            }
+        }
 
         fastmem_location = code.xptr<CodePtr>();
 
@@ -420,8 +440,8 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
-    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
-    EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize, false>(code, ctx, Xaddr, fallback);
+    EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, false, &fallback);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
         code.l(*fallback);
@@ -460,8 +480,8 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
-    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
-    EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+    const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize, true>(code, ctx, Xaddr, fallback);
+    EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, false, &fallback);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
         code.l(*fallback);

@@ -308,7 +308,9 @@ private:
             Optimization::A64MergeInterpretBlocksPass(ir_block, conf.callbacks);
         }
         Optimization::IdentityRemovalPass(ir_block);
+#if !defined(NDEBUG)
         Optimization::VerificationPass(ir_block);
+#endif
         return emitter.Emit(ir_block).entrypoint;
     }
 
