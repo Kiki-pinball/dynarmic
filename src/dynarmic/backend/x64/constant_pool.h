@@ -24,9 +24,10 @@ class BlockOfCode;
 /// already exists, its memory location is reused.
 class ConstantPool final {
 public:
-    ConstantPool(BlockOfCode& code, size_t size);
+    ConstantPool(BlockOfCode& code, u8* pool_base, size_t size);
 
     Xbyak::Address GetConstant(const Xbyak::AddressFrame& frame, u64 lower, u64 upper = 0);
+    std::size_t UsedBytes() const { return insertion_point * align_size; }
 
 private:
     static constexpr size_t align_size = 16;  // bytes
@@ -45,6 +46,9 @@ private:
     BlockOfCode& code;
     std::span<ConstantT> pool;
     std::size_t insertion_point;
+#ifdef _WIN32
+    std::size_t committed_bytes = 0;
+#endif
 };
 
 }  // namespace Dynarmic::Backend::X64

@@ -184,6 +184,8 @@ private:
 
     bool prelude_complete = false;
     CodePtr code_begin = nullptr;
+    size_t total_reserved_size = 0;
+    size_t code_limit = 0;
 
 #ifdef _WIN32
     size_t committed_size = 0;

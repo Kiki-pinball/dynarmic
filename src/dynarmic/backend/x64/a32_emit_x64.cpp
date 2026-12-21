@@ -81,6 +81,9 @@ FP::FPCR A32EmitContext::FPCR(bool fpcr_controlled) const {
 
 A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface)
         : EmitX64(code), conf(std::move(conf)), jit_interface(jit_interface) {
+    if (this->conf.HasOptimization(OptimizationFlag::FastDispatch)) {
+        fast_dispatch_table = std::make_unique<std::array<FastDispatchEntry, fast_dispatch_table_size>>();
+    }
     GenFastmemFallbacks();
     GenTerminalHandlers();
     code.PreludeComplete();
@@ -124,6 +127,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
     EmitCondPrelude(ctx);
 
     for (auto iter = block.begin(); iter != block.end(); ++iter) {
+        code.EnsureMemoryCommitted(64 * 1024);
         IR::Inst* inst = &*iter;
 
         // Call the relevant Emit* member function.
@@ -156,6 +160,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
 
     reg_alloc.AssertNoMoreUses();
 
+    code.EnsureMemoryCommitted(64 * 1024);
     if (conf.enable_cycle_counting) {
         EmitAddCycles(block.CycleCount());
     }
@@ -163,6 +168,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
     code.int3();
 
     for (auto& deferred_emit : ctx.deferred_emits) {
+        code.EnsureMemoryCommitted(64 * 1024);
         deferred_emit();
     }
     code.int3();
@@ -205,8 +211,8 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
 }
 
 void A32EmitX64::ClearFastDispatchTable() {
-    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
-        fast_dispatch_table.fill({});
+    if (fast_dispatch_table) {
+        fast_dispatch_table->fill({});
     }
 }
 
@@ -245,7 +251,7 @@ void A32EmitX64::GenTerminalHandlers() {
         terminal_handler_fast_dispatch_hint = code.getCurr<const void*>();
         calculate_location_descriptor();
         code.L(rsb_cache_miss);
-        code.mov(r12, reinterpret_cast<u64>(fast_dispatch_table.data()));
+        code.mov(r12, reinterpret_cast<u64>(fast_dispatch_table->data()));
         code.mov(rbp, rbx);
         if (code.HasHostFeature(HostFeature::SSE42)) {
             code.crc32(rbp, r12);
@@ -264,7 +270,7 @@ void A32EmitX64::GenTerminalHandlers() {
 
         code.align();
         fast_dispatch_table_lookup = code.getCurr<FastDispatchEntry& (*)(u64)>();
-        code.mov(code.ABI_PARAM2, reinterpret_cast<u64>(fast_dispatch_table.data()));
+        code.mov(code.ABI_PARAM2, reinterpret_cast<u64>(fast_dispatch_table->data()));
         if (code.HasHostFeature(HostFeature::SSE42)) {
             code.crc32(code.ABI_PARAM1, code.ABI_PARAM2);
         }

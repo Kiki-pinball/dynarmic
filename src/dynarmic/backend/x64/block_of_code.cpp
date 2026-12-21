@@ -18,6 +18,7 @@
 #    include <sys/sysctl.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -55,7 +56,14 @@ const std::array<Xbyak::Reg64, ABI_PARAM_COUNT> BlockOfCode::ABI_PARAMS = {Block
 namespace {
 
 constexpr size_t CONSTANT_POOL_SIZE = 2 * 1024 * 1024;
-constexpr size_t PRELUDE_COMMIT_SIZE = 16 * 1024 * 1024;
+constexpr size_t PRELUDE_COMMIT_SIZE = 1 * 1024 * 1024;
+constexpr size_t COMMIT_GRANULARITY = 256 * 1024;
+
+size_t ComputeConstantPoolSize(size_t total_code_size) {
+    constexpr size_t page_size = 4096;
+    const size_t max_pool = (total_code_size / 4) & ~(page_size - 1);
+    return std::min(CONSTANT_POOL_SIZE, std::max(page_size, max_pool));
+}
 
 class CustomXbyakAllocator : public Xbyak::Allocator {
 public:
@@ -223,8 +231,13 @@ BlockOfCode::BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_cod
         : Xbyak::CodeGenerator(total_code_size, nullptr, &s_allocator)
         , cb(std::move(cb))
         , jsi(jsi)
-        , constant_pool(*this, CONSTANT_POOL_SIZE)
+        , total_reserved_size(maxSize_)
+        , code_limit((maxSize_ - ComputeConstantPoolSize(maxSize_)) & ~size_t{4095})
+        , constant_pool(*this, top_ + code_limit, total_reserved_size - code_limit)
         , host_features(GetHostFeatures()) {
+    /* Enforce the code-region boundary inside Xbyak itself so oversized blocks
+     * cannot cross code_limit and overwrite live constants. */
+    maxSize_ = code_limit;
     EnableWriting();
     EnsureMemoryCommitted(PRELUDE_COMMIT_SIZE);
     GenRunCode(rcp);
@@ -242,7 +255,7 @@ void BlockOfCode::EnableWriting() {
 #    ifdef _WIN32
     ProtectMemory(getCode(), committed_size, false);
 #    else
-    ProtectMemory(getCode(), maxSize_, false);
+    ProtectMemory(getCode(), total_reserved_size, false);
 #    endif
 #endif
 }
@@ -252,7 +265,7 @@ void BlockOfCode::DisableWriting() {
 #    ifdef _WIN32
     ProtectMemory(getCode(), committed_size, true);
 #    else
-    ProtectMemory(getCode(), maxSize_, true);
+    ProtectMemory(getCode(), total_reserved_size, true);
 #    endif
 #endif
 }
@@ -260,25 +273,42 @@ void BlockOfCode::DisableWriting() {
 void BlockOfCode::ClearCache() {
     ASSERT(prelude_complete);
     SetCodePtr(code_begin);
+#ifdef _WIN32
+    const size_t begin_offset = static_cast<size_t>(reinterpret_cast<const u8*>(code_begin) - top_);
+    const size_t keep_committed = std::min<size_t>(
+        code_limit,
+        ((begin_offset + COMMIT_GRANULARITY - 1) & ~(COMMIT_GRANULARITY - 1)) + COMMIT_GRANULARITY);
+    if (committed_size > keep_committed) {
+        VirtualFree(top_ + keep_committed, committed_size - keep_committed, MEM_DECOMMIT);
+        committed_size = keep_committed;
+    }
+#endif
 }
 
 size_t BlockOfCode::SpaceRemaining() const {
     ASSERT(prelude_complete);
     const u8* current_ptr = getCurr<const u8*>();
-    if (current_ptr >= &top_[maxSize_])
+    if (current_ptr >= &top_[code_limit])
         return 0;
-    return &top_[maxSize_] - current_ptr;
+    return &top_[code_limit] - current_ptr;
 }
 
 void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #ifdef _WIN32
     if (committed_size < size_ + codesize) {
-        committed_size = std::min<size_t>(maxSize_, committed_size + codesize);
+        const size_t needed = std::min<size_t>(code_limit, size_ + codesize);
+        const size_t next_committed = std::min<size_t>(
+            code_limit,
+            (needed + COMMIT_GRANULARITY - 1) & ~(COMMIT_GRANULARITY - 1));
+        if (next_committed > committed_size) {
 #    ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
-        VirtualAlloc(top_, committed_size, MEM_COMMIT, PAGE_READWRITE);
+            void* ok = VirtualAlloc(top_ + committed_size, next_committed - committed_size, MEM_COMMIT, PAGE_READWRITE);
 #    else
-        VirtualAlloc(top_, committed_size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            void* ok = VirtualAlloc(top_ + committed_size, next_committed - committed_size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 #    endif
+            ASSERT(ok != nullptr);
+            committed_size = next_committed;
+        }
     }
 #endif
 }
@@ -509,11 +539,11 @@ CodePtr BlockOfCode::GetCodeBegin() const {
 }
 
 size_t BlockOfCode::GetTotalCodeSize() const {
-    return maxSize_;
+    return total_reserved_size;
 }
 
 void* BlockOfCode::AllocateFromCodeSpace(size_t alloc_size) {
-    if (size_ + alloc_size >= maxSize_) {
+    if (size_ + alloc_size >= code_limit) {
         throw Xbyak::Error(Xbyak::ERR_CODE_IS_TOO_BIG);
     }
 
