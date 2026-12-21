@@ -21,7 +21,15 @@ namespace Dynarmic::Optimization {
 
 namespace {
 
-void FlagsPass(IR::Block& block) {
+bool IsMemoryAbortOrCallbackBarrier(const IR::Inst& inst) {
+    return inst.IsMemoryReadOrWrite()
+        || inst.CausesCPUException()
+        || inst.IsCoprocessorInstruction()
+        || inst.GetOpcode() == IR::Opcode::A32InstructionSynchronizationBarrier
+        || inst.GetOpcode() == IR::Opcode::CallHostFunction;
+}
+
+void FlagsPass(IR::Block& block, bool preserve_memory_abort_state) {
     using Iterator = std::reverse_iterator<IR::Block::iterator>;
 
     struct FlagInfo {
@@ -167,7 +175,8 @@ void FlagsPass(IR::Block& block) {
             break;
         }
         default: {
-            if (inst->ReadsFromCPSR() || inst->WritesToCPSR()) {
+            if (inst->ReadsFromCPSR() || inst->WritesToCPSR() ||
+                (preserve_memory_abort_state && IsMemoryAbortOrCallbackBarrier(*inst))) {
                 nzcvq = {};
                 nzcv = {};
                 nz = {};
@@ -180,7 +189,7 @@ void FlagsPass(IR::Block& block) {
     }
 }
 
-void RegisterPass(IR::Block& block) {
+void RegisterPass(IR::Block& block, bool preserve_memory_abort_state) {
     using Iterator = IR::Block::iterator;
 
     struct RegInfo {
@@ -357,7 +366,8 @@ void RegisterPass(IR::Block& block) {
             break;
         }
         default: {
-            if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister()) {
+            if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister() ||
+                (preserve_memory_abort_state && IsMemoryAbortOrCallbackBarrier(*inst))) {
                 reg_info = {};
                 ext_reg_info = {};
             }
@@ -369,9 +379,9 @@ void RegisterPass(IR::Block& block) {
 
 }  // namespace
 
-void A32GetSetElimination(IR::Block& block, A32GetSetEliminationOptions) {
-    FlagsPass(block);
-    RegisterPass(block);
+void A32GetSetElimination(IR::Block& block, A32GetSetEliminationOptions opt) {
+    FlagsPass(block, opt.preserve_memory_abort_state);
+    RegisterPass(block, opt.preserve_memory_abort_state);
 }
 
 }  // namespace Dynarmic::Optimization

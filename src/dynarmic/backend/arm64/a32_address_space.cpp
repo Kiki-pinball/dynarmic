@@ -167,13 +167,16 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
     Optimization::PolyfillPass(ir_block, {});
     Optimization::NamingPass(ir_block);
     if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
-        Optimization::A32GetSetElimination(ir_block, {.convert_nzc_to_nz = true});
-        Optimization::DeadCodeElimination(ir_block);
+        Optimization::A32GetSetElimination(ir_block, {
+            .convert_nzc_to_nz = true,
+            .preserve_memory_abort_state = conf.check_halt_on_memory_access,
+        });
+        Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
     }
     if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
         Optimization::A32ConstantMemoryReads(ir_block, conf.callbacks);
         Optimization::ConstantPropagation(ir_block);
-        Optimization::DeadCodeElimination(ir_block);
+        Optimization::DeadCodeElimination(ir_block, conf.check_halt_on_memory_access);
     }
     Optimization::IdentityRemovalPass(ir_block);
     Optimization::VerificationPass(ir_block);

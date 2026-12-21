@@ -68,8 +68,9 @@ protected:
         const void* code_ptr = nullptr;
     };
     static_assert(sizeof(FastDispatchEntry) == 0x10);
-    static constexpr u64 fast_dispatch_table_mask = 0xFFFF0;
-    static constexpr size_t fast_dispatch_table_size = 0x10000;
+    static constexpr size_t fast_dispatch_table_size = 0x1000;
+    static constexpr u64 fast_dispatch_table_mask = (fast_dispatch_table_size - 1) * sizeof(FastDispatchEntry);
+    static_assert((fast_dispatch_table_size & (fast_dispatch_table_size - 1)) == 0);
     std::unique_ptr<std::array<FastDispatchEntry, fast_dispatch_table_size>> fast_dispatch_table;
     void ClearFastDispatchTable();
 

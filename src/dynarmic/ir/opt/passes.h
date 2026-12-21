@@ -30,6 +30,7 @@ struct PolyfillOptions {
 struct A32GetSetEliminationOptions {
     bool convert_nzc_to_nz = false;
     bool convert_nz_to_nzc = false;
+    bool preserve_memory_abort_state = false;
 };
 
 void PolyfillPass(IR::Block& block, const PolyfillOptions& opt);
@@ -39,7 +40,7 @@ void A64CallbackConfigPass(IR::Block& block, const A64::UserConfig& conf);
 void A64GetSetElimination(IR::Block& block, bool preserve_memory_abort_state = false);
 void A64MergeInterpretBlocksPass(IR::Block& block, A64::UserCallbacks* cb);
 void ConstantPropagation(IR::Block& block);
-void DeadCodeElimination(IR::Block& block);
+void DeadCodeElimination(IR::Block& block, bool preserve_memory_reads = false);
 void IdentityRemovalPass(IR::Block& block);
 void VerificationPass(const IR::Block& block);
 void NamingPass(IR::Block& block);

@@ -10,11 +10,12 @@
 
 namespace Dynarmic::Optimization {
 
-void DeadCodeElimination(IR::Block& block) {
+void DeadCodeElimination(IR::Block& block, bool preserve_memory_reads) {
     // We iterate over the instructions in reverse order.
     // This is because removing an instruction reduces the number of uses for earlier instructions.
     for (auto& inst : mcl::iterator::reverse(block)) {
-        if (!inst.HasUses() && !inst.MayHaveSideEffects()) {
+        if (!inst.HasUses() && !inst.MayHaveSideEffects() &&
+            !(preserve_memory_reads && inst.IsMemoryRead())) {
             inst.Invalidate();
         }
     }
